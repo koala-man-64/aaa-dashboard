@@ -178,6 +178,25 @@ function FiltersPanel({
           className="w-full"
         />
       </div>
+
+      <div className="update-buttons" style={{ marginTop: "20px", display: "flex", gap: "10px" }}>
+        <button
+          className="btn-primary"
+          onClick={() => onUpdatePlot1(filters)}
+          disabled={!updateEnabled}
+          style={{ padding: "8px 16px", cursor: "pointer" }}
+        >
+          Update Plot 1
+        </button>
+        <button
+          className="btn-primary"
+          onClick={() => onUpdatePlot2(filters)}
+          disabled={!updateEnabled}
+          style={{ padding: "8px 16px", cursor: "pointer" }}
+        >
+          Update Plot 2
+        </button>
+      </div>
     </div>
   );
 }

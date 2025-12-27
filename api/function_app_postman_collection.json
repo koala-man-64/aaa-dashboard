@@ -51,7 +51,10 @@
       "request": {
         "method": "GET",
         "header": [
-          { "key": "Accept", "value": "application/json" }
+          {
+            "key": "Accept",
+            "value": "application/json"
+          }
         ],
         "url": "{{baseUrl}}/api/read-csv?container={{container}}&blob={{blob}}&format=json"
       },
@@ -82,7 +85,10 @@
       "request": {
         "method": "GET",
         "header": [
-          { "key": "Accept", "value": "application/json" }
+          {
+            "key": "Accept",
+            "value": "application/json"
+          }
         ],
         "url": "{{baseUrl}}/api/read-csv?container=this_container_should_not_exist_12345&blob=nope.csv&format=json"
       },
@@ -102,12 +108,135 @@
           }
         }
       ]
+    },
+    {
+      "name": "GET price-data (query params)",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Accept",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "http://localhost:7071/api/price-data?symbol=AAPL&filename=df_price_analysis.csv&source=cloud",
+          "protocol": "http",
+          "host": [
+            "localhost"
+          ],
+          "port": "7071",
+          "path": [
+            "api",
+            "price-data"
+          ],
+          "query": [
+            {
+              "key": "symbol",
+              "value": "AAPL"
+            },
+            {
+              "key": "filename",
+              "value": "df_price_analysis.csv"
+            },
+            {
+              "key": "source",
+              "value": "cloud"
+            }
+          ]
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "POST price-data (JSON body)",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Accept",
+            "value": "application/json"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"symbol\": \"AAPL\",\n  \"filename\": \"df_price_analysis.csv\",\n  \"source\": \"cloud\"\n}"
+        },
+        "url": {
+          "raw": "http://localhost:7071/api/price-data",
+          "protocol": "http",
+          "host": [
+            "localhost"
+          ],
+          "port": "7071",
+          "path": [
+            "api",
+            "price-data"
+          ]
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "GET price-data (DuckDB Parquet)",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Accept",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "http://localhost:7071/api/price-data?symbol=AAPL&filename=test_data.parquet&source=local",
+          "protocol": "http",
+          "host": [
+            "localhost"
+          ],
+          "port": "7071",
+          "path": [
+            "api",
+            "price-data"
+          ],
+          "query": [
+            {
+              "key": "symbol",
+              "value": "AAPL"
+            },
+            {
+              "key": "filename",
+              "value": "test_data.parquet"
+            },
+            {
+              "key": "source",
+              "value": "local"
+            }
+          ]
+        }
+      },
+      "response": []
     }
   ],
   "variable": [
-    { "key": "baseUrl", "value": "http://localhost:7071" },
-    { "key": "name", "value": "Rudy" },
-    { "key": "container", "value": "nwmiws" },
-    { "key": "blob", "value": "NWMIWS_Site_Data_testing_varied.csv" }
+    {
+      "key": "baseUrl",
+      "value": "http://localhost:7071"
+    },
+    {
+      "key": "name",
+      "value": "Rudy"
+    },
+    {
+      "key": "container",
+      "value": "nwmiws"
+    },
+    {
+      "key": "blob",
+      "value": "NWMIWS_Site_Data_testing_varied.csv"
+    }
   ]
 }

@@ -1,140 +1,208 @@
-// DataContext.js
-// -----------------------------------------------------------------------------
-// Centralized data layer for your app.
-//
-// - Loads a CSV once (on mount) using fetch + PapaParse
-// - Stores the parsed rows in React state
-// - Exposes rows/loading/error to any child via React Context + useData()
-// -----------------------------------------------------------------------------
-//
-// Dependencies:
-//   npm install papaparse prop-types
-// -----------------------------------------------------------------------------
+// Import the React library and specific hooks we need from it.
+import React, {
+  createContext, // Function to create a new Context object.
+  useContext,   // Hook to consume a Context value.
+  useState,     // Hook to add state to a functional component.
+  useCallback,  // Hook to memoize callback functions.
+} from "react";
 
-import React, { createContext, useContext, useEffect, useState } from "react";
+// Import PapaParse for parsing CSV text into JavaScript objects.
 import Papa from "papaparse";
-import PropTypes from "prop-types"; // For runtime props validation
 
-// Create a Context object to hold our CSV data and status.
-// Initial value is null so we can detect misuse (useData outside provider).
+// Import PropTypes for runtime prop type checking.
+import PropTypes from "prop-types";
+
+// Create a new Context that will hold our shared data.
+// Initial value is `null` until a Provider gives it a value.
 const DataContext = createContext(null);
 
-/**
- * DataProvider
- * ------------
- * Wrap your <App /> (or a subtree) with this to:
- *   - Load the CSV once on mount
- *   - Cache the parsed rows in state
- *   - Provide rows/loading/error to all descendants via context
- *
- * Props:
- *   - csvUrl (string, optional): path to the CSV file (defaults to /data/my-data.csv)
- *   - children (ReactNode, required): React children that can consume the data via useData()
- */
-export const DataProvider = ({ csvUrl = "/df_symbols.csv", children }) => {
-  // rows: array of parsed CSV rows (each row is an object keyed by column name)
+// Define the DataProvider component which will wrap parts of the app
+// that need access to the shared data in this context.
+export const DataProvider = ({ children }) => {
+  // ---------------------------------------------------------------------------
+  // Symbols (df_symbols) still loaded upfront (smallish)
+  // ---------------------------------------------------------------------------
+
+  // State to store all rows from df_symbols.csv once loaded.
   const [rows, setRows] = useState([]);
 
-  // loading: true while CSV is being fetched/parsed
-  const [loading, setLoading] = useState(true);
+  // State flag indicating whether the symbols CSV is currently being loaded.
+  const [loadingSymbols, setLoadingSymbols] = useState(false);
 
-  // error: any error encountered during fetch/parse
-  const [error, setError] = useState(null);
+  // State to hold any error that occurs while loading the symbols CSV.
+  const [symbolsError, setSymbolsError] = useState(null);
 
-  useEffect(() => {
-    // Flag used to avoid setting state if the component unmounts mid-request
+  // useEffect runs after the first render (and whenever dependencies change).
+  // Here, the empty array dependency means "run once on mount".
+  React.useEffect(() => {
+    // Local flag to track whether the component has been unmounted.
     let cancelled = false;
 
-    // Async function to fetch and parse the CSV
-    const loadCsv = async () => {
+    // Async function that fetches and parses df_symbols.csv.
+    const loadSymbolsCsv = async () => {
       try {
-        // 1) Fetch the raw CSV text from the server
-        const res = await fetch(csvUrl);
-        if (!res.ok) {
-          // Non-2xx HTTP response
-          throw new Error(`HTTP ${res.status}`);
-        }
+        // Mark that symbol loading has started.
+        setLoadingSymbols(true);
 
+        // Fetch the CSV file from the public root at /df_symbols.csv.
+        const res = await fetch("/df_symbols.csv");
+
+        // If the HTTP response is not OK (status not 2xx), throw an error.
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+
+        // Read the response body as text (raw CSV string).
         const text = await res.text();
 
-        // 2) Parse CSV into an array of objects using PapaParse
+        // Use PapaParse to convert the CSV text into an array of objects.
         const parsed = Papa.parse(text, {
-          header: true,        // First row is treated as column names
-          dynamicTyping: true, // Convert numeric-like strings to numbers
-          skipEmptyLines: true // Ignore blank lines
+          header: true,       // Treat the first row as column headers.
+          dynamicTyping: true, // Automatically convert numeric-looking strings to numbers.
+          skipEmptyLines: true, // Ignore completely empty rows.
         });
 
-        // You can inspect parsed.errors for warnings or parse issues
-        if (parsed.errors.length > 0) {
-          console.warn("CSV parse errors:", parsed.errors);
+        // If PapaParse encountered any parsing errors, log them as a warning.
+        if (parsed.errors.length) {
+          console.warn("Symbols CSV parse errors:", parsed.errors);
         }
 
-        // 3) If the component is still mounted, update state
+        // Only update state if the effect has not been cancelled (component not unmounted).
         if (!cancelled) {
-          // parsed.data is an array of row objects
+          // Save the parsed data rows into state.
           setRows(parsed.data);
-          setLoading(false);
+
+          // Mark that loading is finished.
+          setLoadingSymbols(false);
         }
       } catch (err) {
-        console.error("Error loading CSV:", err);
-
-        // Only update state if still mounted
+        // If an error occurred and the effect has not been cancelled…
         if (!cancelled) {
-          setError(err);
-          setLoading(false);
+          // Save the error object into state.
+          setSymbolsError(err);
+
+          // Mark that loading is finished (even though it failed).
+          setLoadingSymbols(false);
         }
       }
     };
 
-    // Kick off the load
-    loadCsv();
+    // Immediately invoke the async loader function.
+    loadSymbolsCsv();
 
-    // Cleanup function runs when the component unmounts or csvUrl changes
+    // Return a cleanup function that runs if the component is unmounted.
+    // It sets `cancelled` to true so we avoid setting state on an unmounted component.
     return () => {
       cancelled = true;
     };
-  }, [csvUrl]); // Re-run if csvUrl prop changes (e.g., different dataset)
+  }, []); // Empty dependency array => this effect runs only once on mount.
 
-  // Value exposed to consumers via useData()
+  // ---------------------------------------------------------------------------
+  // Price data: loaded ON DEMAND per symbol
+  // ---------------------------------------------------------------------------
+
+  // priceCache: cache of price data by symbol.
+  // Shape: { [symbol]: arrayOfOhlcvRows }
+  const [priceCache, setPriceCache] = useState({});
+
+  // priceLoading: tracks loading state per symbol.
+  // Shape: { [symbol]: boolean }
+  const [priceLoading, setPriceLoading] = useState({});
+
+  // priceError: tracks error state per symbol.
+  // Shape: { [symbol]: Error | null }
+  const [priceError, setPriceError] = useState({});
+
+  // Memoized function to load price data for a specific symbol.
+  // It will only change when `priceCache` or `priceLoading` objects change.
+  const loadPriceForSymbol = useCallback(
+    async (symbol) => {
+      // If no symbol was provided, do nothing.
+      if (!symbol) return;
+
+      // If we already have cached data for this symbol,
+      // or we're already currently loading it, do nothing.
+      if (priceCache[symbol] || priceLoading[symbol]) {
+        return;
+      }
+
+      // Mark this symbol as loading by updating the priceLoading state.
+      setPriceLoading((prev) => ({ ...prev, [symbol]: true }));
+
+      // Clear any previous error for this symbol by setting it to null.
+      setPriceError((prev) => ({ ...prev, [symbol]: null }));
+
+      try {
+        // Call the backend endpoint that returns rows for only this symbol.
+        // We assume it returns JSON formatted data.
+        const res = await fetch(
+          `/api/price-data?symbol=${encodeURIComponent(symbol)}`
+        );
+
+        // If the HTTP response is not OK, throw an error with the status code.
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+
+        // Parse the response body as JSON (array of price rows).
+        const data = await res.json();
+
+        // Expected shape of `data` is an array of objects:
+        // [{ Date, Open, High, Low, Close, Volume, ... }, ...]
+        // Update the priceCache with the new data for this symbol.
+        setPriceCache((prev) => ({
+          ...prev,        // Keep existing cached symbols.
+          [symbol]: data, // Add/replace the entry for this symbol.
+        }));
+      } catch (err) {
+        // Log a detailed error message to the console for debugging.
+        console.error("Error loading price data for", symbol, err);
+
+        // Store the error for this symbol so UI can react accordingly.
+        setPriceError((prev) => ({
+          ...prev,        // Keep other symbols' error states.
+          [symbol]: err,  // Set error for this symbol.
+        }));
+      } finally {
+        // In either success or failure, mark this symbol as no longer loading.
+        setPriceLoading((prev) => ({
+          ...prev,        // Keep other symbols' loading states.
+          [symbol]: false, // End loading for this symbol.
+        }));
+      }
+    },
+    [priceCache, priceLoading] // Dependencies: when these change, recreate the callback.
+  );
+
+  // `value` is the object that will be provided to any consumers of this context.
   const value = {
+    // Symbols data & state
     rows,
-    loading,
-    error
+    loadingSymbols,
+    symbolsError,
+
+    // Price data & state (lazy-loaded, symbol-specific)
+    priceCache,
+    priceLoading,
+    priceError,
+    loadPriceForSymbol,
   };
 
-  // Any component wrapped by <DataProvider> can now call useData()
+  // Render the context provider with the constructed `value`,
+  // wrapping any child components passed into DataProvider.
   return <DataContext.Provider value={value}>{children}</DataContext.Provider>;
 };
 
-// -----------------------------------------------------------------------------
-// PropTypes validation for DataProvider
-// -----------------------------------------------------------------------------
+// Define the expected prop types for DataProvider.
 DataProvider.propTypes = {
-  // Optional CSV URL. If not provided, the default argument "/data/my-data.csv" is used.
-  csvUrl: PropTypes.string,
-
-  // React children that will have access to the context value.
-  // node covers strings, elements, fragments, arrays, etc.
-  children: PropTypes.node.isRequired
+  // `children` must be a renderable React node and is required.
+  children: PropTypes.node.isRequired,
 };
 
-/**
- * useData
- * -------
- * Convenience hook to access the CSV data/context.
- *
- * Usage:
- *   const { rows, loading, error } = useData();
- *
- * Throws a helpful error if used outside of <DataProvider>.
- */
+// Custom hook that makes it easy for components to consume the DataContext.
 export const useData = () => {
+  // Retrieve the current context value (or null if not inside a provider).
   const ctx = useContext(DataContext);
 
-  // If there's no provider above in the tree, ctx will be null.
-  if (!ctx) {
-    throw new Error("useData must be used inside a DataProvider");
-  }
+  // If there is no provider above in the tree, throw an error to help debugging.
+  if (!ctx) throw new Error("useData must be used inside a DataProvider");
 
+  // Return the context value so the caller can use shared data and functions.
   return ctx;
 };

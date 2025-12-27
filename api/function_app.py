@@ -40,6 +40,12 @@ try:
     import pandas as pd
 except Exception:
     pd = None
+
+try:
+    import duckdb
+except Exception:
+    duckdb = None
+
 try:
     import debugpy
 except Exception:
@@ -311,6 +317,152 @@ def read_csv(req: func.HttpRequest) -> func.HttpResponse:
         return func.HttpResponse(
             "Internal server error", status_code=500
         )
+
+@app.function_name(name="get_price_data")
+@app.route(
+    route="price-data",
+    methods=["GET", "POST", "OPTIONS"],
+    auth_level=func.AuthLevel.ANONYMOUS,
+)
+def get_price_data(req: func.HttpRequest) -> func.HttpResponse:
+    """
+    HTTP-triggered function to return price data for a single symbol.
+
+    Query/body parameters:
+      - symbol   : required, e.g. "AAPL"
+      - filename : optional, CSV file name (defaults to PRICE_FILENAME env var
+                   or 'df_price_analysis.csv')
+      - source   : optional, 'local' or 'cloud' (defaults via _get_params and
+                   ultimately to 'cloud')
+
+    Example:
+      GET /api/price-data?symbol=AAPL&filename=df_price_analysis.csv&source=cloud
+    """
+    logging.info("get_price_data function triggered")
+
+    # Handle CORS preflight
+    if req.method == "OPTIONS":
+        return func.HttpResponse(status_code=204, headers=_cors())
+
+    # --- symbol param (query or JSON body) -----------------------------------
+    symbol = req.params.get("symbol")
+    if not symbol:
+        try:
+            body = req.get_json()
+        except ValueError:
+            body = {}
+        if isinstance(body, dict):
+            symbol = body.get("symbol")
+
+    if not symbol:
+        return func.HttpResponse(
+            json.dumps({"error": "Missing 'symbol' parameter"}),
+            status_code=400,
+            mimetype="application/json",
+            headers=_cors(),
+        )
+
+    # --- filename + source (reuse existing helper) ---------------------------
+    filename, source = _get_params(req)  # uses filename/source from query/body
+
+    if not filename:
+        # Allow override via env, otherwise default CSV name
+        filename = os.getenv("PRICE_FILENAME", "df_price_analysis.csv")
+
+    if source not in ("local", "cloud"):
+        return func.HttpResponse(
+            json.dumps(
+                {
+                    "error": "Invalid 'source' parameter. Must be 'local' or 'cloud'.",
+                }
+            ),
+            status_code=400,
+            mimetype="application/json",
+            headers=_cors(),
+        )
+
+    try:
+        # --- PARQUET / DuckDB Path -------------------------------------------
+        # If the filename ends in .parquet (and source is local), use DuckDB
+        if filename.lower().endswith(".parquet") and source == "local":
+            if duckdb is None:
+                raise RuntimeError("DuckDB is not installed, cannot read .parquet files.")
+
+            base_dir = Path(__file__).parent / "data"
+            base_dir = base_dir.resolve()
+            target_path = (base_dir / filename).resolve()
+
+            # Security check
+            if not str(target_path).startswith(str(base_dir)):
+                raise ValueError("Invalid filename")
+            if not target_path.exists():
+                raise FileNotFoundError(f"File not found: {target_path}")
+            
+            # Query strictly for the symbol using parameterized query to be safe
+            # Note: We select * and assume columns match what the frontend expects.
+            logging.info(f"Querying parquet with DuckDB: {target_path}")
+            
+            query = f"SELECT * FROM '{str(target_path)}' WHERE Symbol = ?"
+            # .df() returns a pandas DataFrame
+            df = duckdb.sql(query, params=[symbol.upper()]).df()
+            
+            # Convert to dict records
+            filtered_rows = df.to_dict(orient="records")
+
+        else:
+            # --- Traditional CSV Path ----------------------------------------
+            if source == "local":
+                csv_text = _read_local_csv(filename)
+            else:
+                csv_text = _read_cloud_csv(filename)
+
+            # --- stream/filter rows by symbol --------------------------------
+            csv_file = io.StringIO(csv_text)
+            reader = csv.DictReader(csv_file)
+
+            target = symbol.upper()
+            filtered_rows = []
+            for row in reader:
+                # Support 'Symbol' or 'symbol' column names
+                sym_val = (row.get("Symbol") or row.get("symbol") or "").upper()
+                if sym_val == target:
+                    filtered_rows.append(row)
+
+        return func.HttpResponse(
+            json.dumps(filtered_rows, default=str),
+            status_code=200,
+            mimetype="application/json",
+            headers=_cors(),
+        )
+
+    except FileNotFoundError as ex:
+        logging.error("Price file not found: %s", ex)
+        return func.HttpResponse(
+            json.dumps({"error": str(ex)}),
+            status_code=404,
+            mimetype="application/json",
+            headers=_cors(),
+        )
+
+    except ValueError as ex:
+        logging.error("Bad request in get_price_data: %s", ex)
+        return func.HttpResponse(
+            json.dumps({"error": str(ex)}),
+            status_code=400,
+            mimetype="application/json",
+            headers=_cors(),
+        )
+
+    except Exception as ex:
+        logging.exception("Unexpected error in get_price_data")
+        return func.HttpResponse(
+            json.dumps({"error": "Internal server error"}),
+            status_code=500,
+            mimetype="application/json",
+            headers=_cors(),
+        )
+
+
 @app.function_name(name="log_event")
 @app.route(route="log-event", methods=["POST", "OPTIONS"], auth_level=func.AuthLevel.ANONYMOUS)
 def log_event(req: func.HttpRequest) -> func.HttpResponse:

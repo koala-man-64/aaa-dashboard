@@ -1,12 +1,12 @@
-import React, { useState, useRef, useCallback } from "react";
+import React, { useState, useRef, useCallback, useMemo } from "react";
 import { BrowserRouter as Router, Routes, Route, Navigate } from "react-router-dom";
 import "./App.css";
 import FiltersPanel from "./FiltersPanel";
-// import Header from "./Header";
 import Plots from "./Plots";
-import MapPanel from "./MapPanel";
 import PropTypes from "prop-types";
-import { DataProvider } from "./DataContext";
+import { useData } from "./DataContext";
+
+
 
 /**
  * FilterChartPanel (controlled)
@@ -21,16 +21,8 @@ function FilterChartPanel({
   updateEnabled = false, // disable Update buttons until Continue
 }) {
   const containerRef = useRef(null);
-
-  // Toggle site in/out of filters.selectedSectors when a marker is clicked
-  const handleMarkerClick = (siteName) => {
-    const nextSelected = filters.selectedSectors.includes(siteName)
-      ? filters.selectedSectors.filter((n) => n !== siteName)
-      : [...filters.selectedSectors, siteName];
-
-    onFiltersChange({ selectedSectors: nextSelected });
-  };
-
+  // const symbol = "AAPL";
+  // const finvizUrl = `https://finviz.com/quote.ashx?t=${encodeURIComponent(symbol)}&p=d&output=embed`;
   return (
     <div ref={containerRef} className="filter-map-panel">
       {/* FiltersPanel fetches from Azure and shares data up via onDataLoaded */}
@@ -45,10 +37,7 @@ function FilterChartPanel({
       />
 
       <section className="map">
-        <MapPanel
-          selectedSectors={filters.selectedSectors}
-          onMarkerClick={handleMarkerClick}
-        />
+        {/* <FinvizPanel url={finvizUrl} /> */}
       </section>
     </div>
   );
@@ -75,6 +64,9 @@ function App() {
     selectedSectors: [],
     selectedIndustries: [], // reserved for future use
   });
+
+  const { loadPriceForSymbol, priceCache, priceLoading } = useData();
+  const [plotConfigs, setPlotConfigs] = useState([{}, {}]);
 
   // Accept either partial updates or a full filters object
   const onFiltersChange = useCallback((partialOrFull) => {
@@ -107,10 +99,17 @@ function App() {
 
       // Write back the computed index (without mutating the original).
       cfg = { ...cfg, trendIndex: idx };
+
+      // Load data for all selected sites
+      sites.forEach(site => loadPriceForSymbol(site));
     }
 
-
-  }, []);
+    setPlotConfigs(prev => {
+      const next = [...prev];
+      next[0] = cfg;
+      return next;
+    });
+  }, [loadPriceForSymbol]);
 
   /**
    * Handler for the "Update Plot 2" button.
@@ -126,59 +125,71 @@ function App() {
       const sites = Array.isArray(cfg.selectedSectors) ? cfg.selectedSectors : [];
       const idx = sites.length > 0 ? sites.length - 1 : 0;
       cfg = { ...cfg, trendIndex: idx };
+
+      // Load data for all selected sites
+      sites.forEach(site => loadPriceForSymbol(site));
     }
 
+    setPlotConfigs(prev => {
+      const next = [...prev];
+      next[1] = cfg;
+      return next;
+    });
+  }, [loadPriceForSymbol]);
 
-  }, []);
 
+  const rawData = useMemo(() => Object.values(priceCache).flat(), [priceCache]);
+  const loading = useMemo(() => Object.values(priceLoading).some(Boolean), [priceLoading]);
 
-  const RightSide = 
+  const RightSide =
     <Plots
+      plotConfigs={plotConfigs}
+      setPlotConfigs={setPlotConfigs}
+      rawData={rawData}
+      loading={loading}
     />
 
   return (
-    <DataProvider csvUrl="/df_symbols.csv">
-      <Router>
-        <div className="app" style={{ height: "100vh", display: "flex", flexDirection: "column" }}>
-          <Routes>
-            {/* Redirect root & /home to /app; the welcome lives inside the /app layout */}
-            <Route path="/*" element={<Navigate to="/" replace />} />
+    <Router>
+      <div className="app" style={{ height: "100vh", display: "flex", flexDirection: "column" }}>
+        <Routes>
+          {/* Redirect root & /home to /app; the welcome lives inside the /app layout */}
+          <Route path="/*" element={<Navigate to="/" replace />} />
 
-            <Route
-              path="/"
-              element={
-                <div className="main" style={{ flex: 1, display: "flex", height: "100%" }}>
-                  <div className="left">
-                    <FilterChartPanel
-                      filters={filters}
-                      onFiltersChange={onFiltersChange}
-                      onUpdatePlot1={handleUpdatePlot1}
-                      onUpdatePlot2={handleUpdatePlot2}
-                      trendSingleSite={false}
-                    />
-                  </div>
-
-                  <div
-                    className="right"
-                    style={{
-                      flex: 1,
-                      display: "flex",
-                      flexDirection: "column",
-                      overflow: "hidden",
-                    }}
-                  >
-                    {RightSide}
-                  </div>
+          <Route
+            path="/"
+            element={
+              <div className="main" style={{ flex: 1, display: "flex", height: "100%" }}>
+                <div className="left">
+                  <FilterChartPanel
+                    filters={filters}
+                    onFiltersChange={onFiltersChange}
+                    onUpdatePlot1={handleUpdatePlot1}
+                    onUpdatePlot2={handleUpdatePlot2}
+                    trendSingleSite={false}
+                  />
                 </div>
-              }
-            />
 
-            {/* Fallback */}
-            <Route path="*" element={<Navigate to="/app" replace />} />
-          </Routes>
-        </div>
-      </Router>
-    </DataProvider>
+                <div
+                  className="right"
+                  style={{
+                    flex: 1,
+                    display: "flex",
+                    flexDirection: "column",
+                    overflow: "hidden",
+                  }}
+                >
+                  {RightSide}
+                </div>
+              </div>
+            }
+          />
+
+          {/* Fallback */}
+          <Route path="*" element={<Navigate to="/app" replace />} />
+        </Routes>
+      </div>
+    </Router>
   );
 }
 

@@ -7,3 +7,5 @@ pymssql
 PyJWT==2.6.0
 debugpy
 azure-storage-blob
+duckdb
+pandas
